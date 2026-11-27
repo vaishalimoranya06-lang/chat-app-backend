@@ -42,7 +42,7 @@ const io = initializeSocket(server)
 //apply coket middleware before routes
 app.use((req,res,next) => {
     req.io = io;
-    req.socketUserMap 
+    req.socketUserMap = io.socketUserMap; // userId -> socketId (online users)
     next();
 })
 

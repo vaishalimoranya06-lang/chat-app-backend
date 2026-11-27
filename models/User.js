@@ -1,5 +1,5 @@
 const mongoose = require("mongoose");
-const { validate } = require("../../../../vaishali/backend/model/user");
+// const { validate } = require("./User");
 
 const userSchema= new mongoose.Schema({
     phoneNumber: { type: String, unique: true, sparse: true },

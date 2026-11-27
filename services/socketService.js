@@ -51,22 +51,23 @@ const initializeSocket = (server) => {
 
         //Return online status of requested user
 
-        socket.on("get_use_status", (requestedUserId, callback) => {
+        socket.on("get_user_status", (requestedUserId, callback) => {
+            if (typeof callback !== "function") return;
             const isOnline = onlineUsers.has(requestedUserId)
             callback({
                 userId: requestedUserId,
                 isOnline,
-                lastseen: isOnline ? new Date() : null,
+                lastSeen: isOnline ? new Date() : null,
             })
         })
 
         //forword message to receiver if online 
 
-        socket.on("send_message", async (Message) => {
+        socket.on("send_message", async (message) => {
             try {
-                const receiverSocket = onlineUsers.get(Message.receiver?._id);
+                const receiverSocket = onlineUsers.get(String(message?.receiver?._id));
                 if (receiverSocket) {
-                    io.to(receiverSocket).emit("reaction_update", reactionUpdated);
+                    io.to(receiverSocket).emit("receive_message", message);
                 }
             } catch (error) {
                 console.error("Error sending meessage", error)
@@ -108,7 +109,7 @@ const initializeSocket = (server) => {
 
             //clear any exiting timeout
             if (userTyping[`${conversationId}_timeout`]) {
-                clearTimeout(userTyping[`${conversationId}_Timeout`])
+                clearTimeout(userTyping[`${conversationId}_timeout`])
             }
 
             //auto_stop after 3s
@@ -131,7 +132,7 @@ const initializeSocket = (server) => {
 
 
         socket.on("typing_stop", ({ conversationId, receiverId }) => {
-            if (!userId || !conversationId || receiverId) return;
+            if (!userId || !conversationId || !receiverId) return;
 
             if (typingUsers.has(userId)) {
                 const userTyping = typingUsers.get(userId);
@@ -177,7 +178,7 @@ const initializeSocket = (server) => {
 
                 await message.save();
 
-                const populatedMessage = await Message.findOne(message?._id)
+                const populatedMessage = await Message.findById(message._id)
                     .populate("sender", "username profilePicture")
                     .populate("receiver", "username profilePicture")
                     .populate("reactions.user", "username")
@@ -192,7 +193,7 @@ const initializeSocket = (server) => {
 
                 if (senderSocket) io.to(senderSocket).emit("reaction_update", reactionUpdated)
 
-                if (receiverSocket) io.to(senderSocket).emit("rection_update", reactionUpdated)
+                if (receiverSocket) io.to(receiverSocket).emit("reaction_update", reactionUpdated)
             } catch (error) {
                 console.log("Error hnadling reaction", error)
             }
@@ -208,6 +209,8 @@ const initializeSocket = (server) => {
             if (!userId) return;
 
             try {
+                // A newer socket for this user may already have replaced this one (reconnect / refresh)
+                if (onlineUsers.get(userId) !== socket.id) return;
                 onlineUsers.delete(userId);
 
                 //clear all typing timesouts
@@ -226,7 +229,7 @@ const initializeSocket = (server) => {
                 })
 
                 io.emit("user_status", {
-                    userId, isOline: true
+                    userId, isOnline: false, lastSeen: new Date()
                 })
 
                 socket.leave(userId),

@@ -65,18 +65,20 @@ exports.sendMessage = async(req,res) => {
         conversation.unreadCount+=1;
         await conversation.save();
 
-        const populatedMessage = await Message.findOne(message?._id)
+        // If the receiver is online the message counts as delivered
+        const receiverSocketId = req.socketUserMap?.get(String(receiverId));
+        if(receiverSocketId) {
+            message.messageStatus = "delivered";
+            await message.save();
+        }
+
+        const populatedMessage = await Message.findById(message._id)
         .populate("sender", "username profilePicture")
-        .populate("receiver", "username profile")
+        .populate("receiver", "username profilePicture")
 
         // Emit socket event for real-time message delivery
-        if(req.io && req.socketUsersMap) {
-            const receiverSocketId = req.socketUsersMap.get(receiverId);
-            if(receiverSocketId) {
-                req.io.to(receiverSocketId).emit("message_sent", populatedMessage);
-                message.messageStatus = "delivered";
-                await message.save();
-            }
+        if(req.io && receiverSocketId) {
+            req.io.to(receiverSocketId).emit("receive_message", populatedMessage);
         }
 
         return response(res, 201, "Message send successfully", populatedMessage);
@@ -166,12 +168,14 @@ exports.markAsRead = async(req, res) => {
         );
         //notify to original sender
 
-        if(req.io && req.socketUsersMap) {
+        if(req.io && req.socketUserMap) {
             for(const message of messages) {
-                const senderSocketId = req.socketUsersMap.get(message.sender.toString());
+                const senderSocketId = req.socketUserMap.get(message.sender.toString());
                 if(senderSocketId) {
-                    req.io.to(senderSocketId).emit("messages_read",updateStatus);
-                    await message.save();
+                    req.io.to(senderSocketId).emit("message_status_update", {
+                        messageId: message._id,
+                        messageStatus: "read",
+                    });
                 }
             }
         }
@@ -200,10 +204,10 @@ exports.deleteMessage = async(req,res) =>{
         await message.deleteOne();
 
         //Emit socket event 
-        if(req.io && req.socketUsersMap) {
-            const receiverSocketId = req.socketUsersMap.get(message.receiver.toString());
+        if(req.io && req.socketUserMap) {
+            const receiverSocketId = req.socketUserMap.get(message.receiver.toString());
             if(receiverSocketId) {
-                req.io.to(receiverSocketId).emit("message_deleted", messageId);
+                req.io.to(receiverSocketId).emit("message_deleted", { deletedMessageId: messageId });
             }
         }
 
