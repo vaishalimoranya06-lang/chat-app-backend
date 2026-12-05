@@ -7,22 +7,23 @@ const connectDb = require('./config/dbConnect');
 const authRoute = require('./routes/authRoute');
 const chatRoute = require('./routes/chatRoute');
 const statusRoute = require('./routes/statusRoute');
+const healthRoute = require('./routes/healthRoute');
 const http = require('http')
 const initializeSocket = require('./services/socketService')
 
 const dns = require("dns");
-const bodyParser = require('body-parser');
-// const { CreateShortCodeApplicationRequestSetup } = require('twilio/lib/rest/numbers/v2/application');
-const Chat = require('twilio/lib/rest/Chat');
 dns.setServers(["8.8.8.8", "1.1.1.1"]);
 
 
-
-const PORT = process.env.PORT;
+const PORT = process.env.PORT || 5000;
 const app = express();
 
+// The env var has always been spelled FORNTEND_URL; accept the correct spelling too.
+const FRONTEND_URL = process.env.FRONTEND_URL || process.env.FORNTEND_URL;
+process.env.FRONTEND_URL = FRONTEND_URL; // single source of truth for the socket service
+
 const corsOption = {
-    origin: process.env.FORNTEND_URL,
+    origin: FRONTEND_URL,
     credentials: true
 };
 
@@ -30,17 +31,17 @@ app.use(cors(corsOption));
 
 
 //Middleware
-app.use(express.json()) //parse body data 
+app.use(express.json()) //parse body data
+app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser()) //parse token on every request
-app.use(bodyParser.urlencoded({extended:true}));
 
 //create server
 const server = http.createServer(app)
 
 const io = initializeSocket(server)
 
-//apply coket middleware before routes
-app.use((req,res,next) => {
+//apply socket middleware before routes
+app.use((req, res, next) => {
     req.io = io;
     req.socketUserMap = io.socketUserMap; // userId -> socketId (online users)
     next();
@@ -51,14 +52,24 @@ app.use((req,res,next) => {
 connectDb();
 
 //Routes
-app.use('/api/auth',authRoute)
-app.use('/api/chats',chatRoute)
+app.use('/api/health', healthRoute) // public: no login needed
+app.use('/health', healthRoute)
+app.use('/api/auth', authRoute)
+app.use('/api/chats', chatRoute)
 app.use('/api/status', statusRoute)
 
-
-// app.listen(PORT,() => {
-//     console.log(`server running on this port ${PORT}`)
-// })
+// Anything that throws outside a controller's try/catch (e.g. multer errors) ends up here
+// instead of leaking a stack trace.
+app.use((err, req, res, next) => {
+    console.error(err);
+    if (res.headersSent) return next(err);
+    const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : (err.status || 500);
+    res.status(status).json({
+        status: 'error',
+        Message: err.code === 'LIMIT_FILE_SIZE' ? 'File is too large' : 'Internal server error',
+        data: null,
+    });
+});
 
 
 server.listen(PORT, () => {

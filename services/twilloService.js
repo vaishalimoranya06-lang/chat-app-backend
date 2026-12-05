@@ -6,52 +6,56 @@ const accountSid = process.env.TWILLO_ACCOUNT_SID;
 const authToken = process.env.TWILLO_AUTH_TOKEN;
 const serviceSid = process.env.TWILLO_SERVICE_SID;
 
-
-const client = twillo(accountSid,authToken);
-
+// Create the client lazily: `twillo(undefined, undefined)` throws at require-time,
+// which used to stop the whole server from booting when Twilio isn't configured.
+let client = null;
+const getClient = () => {
+    if (!client) {
+        if (!accountSid || !authToken || !serviceSid) {
+            throw new Error('Twilio is not configured (TWILLO_ACCOUNT_SID / TWILLO_AUTH_TOKEN / TWILLO_SERVICE_SID)');
+        }
+        client = twillo(accountSid, authToken);
+    }
+    return client;
+};
 
 
 //send otp to phone number
-const sendOtpToPhoneNumber = async(phoneNumber) => {
+const sendOtpToPhoneNumber = async (phoneNumber) => {
     try {
-        console.log("Account SID:", accountSid);
-        console.log("Service SID:", serviceSid);
-        console.log('sending otp to this number',phoneNumber);
-        if(!phoneNumber) {
+        if (!phoneNumber) {
             throw new Error('phone number is required');
         }
-        const response = await client.verify.v2.services(serviceSid).verifications.create({
-            to:phoneNumber,
-            channel:'sms'
-        });
-        console.log('this is myotp response',response);
-        return response;
-    } catch (error) {
-        console.error("Otp error",error)
-    }
-};
-
-const verifyOtp = async(phoneNumber, otp) => {
-    try {
-        console.log("thsi is my otp", otp);
-        console.log("this number", phoneNumber);
-        const response = await client.verify.v2
-        .services(serviceSid)
-        .verificationChecks.create({
+        const response = await getClient().verify.v2.services(serviceSid).verifications.create({
             to: phoneNumber,
-            code: otp,
+            channel: 'sms'
         });
-        console.log('thisis my otp response',response);
         return response;
     } catch (error) {
-      console.error(error);
-      throw new Error("otp verification failed");
+        // Intentionally not rethrown (unchanged behaviour): phone login currently works without SMS
+        // because verifyOtp is bypassed. See the SECURITY note in authController.verifyOtp.
+        console.error("Otp error", error.message)
+    }
+};
+
+const verifyOtp = async (phoneNumber, otp) => {
+    try {
+        const response = await getClient().verify.v2
+            .services(serviceSid)
+            .verificationChecks.create({
+                to: phoneNumber,
+                code: otp,
+            });
+        return response;
+    } catch (error) {
+        console.error(error);
+        throw new Error("otp verification failed");
     }
 };
 
 
 
-module.exports= {
+module.exports = {
     sendOtpToPhoneNumber,
     verifyOtp
 }

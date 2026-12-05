@@ -15,7 +15,7 @@ transporter.verify((error,success) => {
     if(error) {
         console.error('Gmail services connection failed', error.message)
     }else{
-        console.error('Gmail configured propery and ready to send email')
+        console.log('Gmail configured properly and ready to send email')
     }
 });
 
@@ -45,9 +45,9 @@ const sendOtpToEmail = async(email,otp) =>{
 `;
 
 await transporter.sendMail({
-    from : `whatsapp web ${process.env.EMAIL_USER}`,
+    from : `"WhatsApp Web" <${process.env.EMAIL_USER}>`,
     to : email,
-    subject : 'tour Whatsapp Verification Code',
+    subject : 'Your WhatsApp Verification Code',
     html,
 })
 }

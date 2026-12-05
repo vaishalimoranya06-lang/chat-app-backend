@@ -1,4 +1,3 @@
-// const { response } = require("express");
 const User = require("../models/User");
 const otpGenerate = require("../utils/otpGenerater");
 const response = require("../utils/responseHandler");
@@ -7,17 +6,26 @@ const sendOtpToEmail = require("../services/emailService");
 const geneateToken = require("../utils/generateToken");
 const { uploadFileToCloudinary } = require("../config/cloudinaryConfig");
 const Conversation = require('../models/Conversation');
-const { Participant } = require("twilio/lib/rest/intelligence/v3/conversation");
+const { getUnreadCounts } = require('../services/messageService');
+
+const ONE_YEAR_MS = 1000 * 60 * 60 * 24 * 365; // matches the JWT's 1y expiry
+const cookieOptions = {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+};
+
+const normalizeEmail = (email) => String(email).trim().toLowerCase();
 
 
 //Step-1 send Otp
 const sendOtp = async (req, res) => {
-    const { phoneNumber, phoneSuffix, email } = req.body;
+    const { phoneNumber, phoneSuffix } = req.body;
+    const email = req.body.email ? normalizeEmail(req.body.email) : null;
     const otp = otpGenerate();
     const expiry = new Date(Date.now() + 5 * 60 * 1000);
     let user;
     try {
-        console.log("otp run")
         if (email) {
             user = await User.findOne({ email });
 
@@ -27,9 +35,8 @@ const sendOtp = async (req, res) => {
             user.emailOtp = otp;
             user.emailOtpExpiry = expiry;
             await user.save();
-            console.log("OTP===", otp)
             await sendOtpToEmail(email, otp);
-            return response(res, 200, 'Otp send to your to email', { email }, "OTP", otp);
+            return response(res, 200, 'Otp send to your to email', { email });
         }
         if (!phoneNumber || !phoneSuffix) {
             return response(res, 400, 'Phone number and phone suffix are required');
@@ -43,7 +50,8 @@ const sendOtp = async (req, res) => {
         await tiwilloSerice.sendOtpToPhoneNumber(fullPhoneNumber)
         await user.save();
 
-        return response(res, 200, 'Otp send successfully', user);
+        // Don't return the user document to an unauthenticated caller
+        return response(res, 200, 'Otp send successfully', { phoneNumber, phoneSuffix });
     } catch (error) {
         console.error(error);
         return response(res, 500, 'Internal server error')
@@ -53,13 +61,15 @@ const sendOtp = async (req, res) => {
 //Step -2 Verify Otp
 
 const verifyOtp = async (req, res) => {
-    const { phoneNumber, phoneSuffix, email, otp } = req.body;
+    const { phoneNumber, phoneSuffix, otp } = req.body;
+    const email = req.body.email ? normalizeEmail(req.body.email) : null;
 
     try {
         let user;
 
         if (email) {
-            user = await User.findOne({ email });
+            // OTP fields are `select: false` in the schema, so request them explicitly
+            user = await User.findOne({ email }).select('+emailOtp +emailOtpExpiry');
 
             if (!user) {
                 return response(res, 404, "User not found");
@@ -85,13 +95,15 @@ const verifyOtp = async (req, res) => {
                 return response(res, 400, "Phone number and phone suffix are required");
             }
 
-            const fullPhoneNumber = `${phoneSuffix}${phoneNumber}`;
-
             user = await User.findOne({ phoneNumber: phoneNumber });
 
             if (!user) {
                 return response(res, 404, "User not found");
             }
+
+            // SECURITY: Twilio verification is currently disabled, so ANYONE who knows a phone number
+            // can log in as that user. Re-enable before deploying:
+            // const fullPhoneNumber = `${phoneSuffix}${phoneNumber}`;
             // const result = await tiwilloSerice.verifyOtp(fullPhoneNumber, otp);
             // if (result.status !== 'approved') {
             //     return response(res, 400, 'Invalid Otp');
@@ -100,10 +112,7 @@ const verifyOtp = async (req, res) => {
             await user.save();
         }
         const token = geneateToken(user?._id);
-        res.cookie("auth_token", token, {
-            httpOnly: true,
-            maxAge: 1000 * 60 * 24 * 365
-        });
+        res.cookie("auth_token", token, { ...cookieOptions, maxAge: ONE_YEAR_MS });
         return response(res, 200, 'Otp verified successfully', { token, user })
     } catch (error) {
         console.error(error);
@@ -115,12 +124,17 @@ const updateProfile = async (req, res) => {
     const { username, agreed, about } = req.body;
     const userId = req.user.userId;
 
-    console.log("user name ", username)
-
     try {
         const user = await User.findById(userId);
+        if (!user) {
+            return response(res, 404, 'User not found');
+        }
+
         const file = req.file;
         if (file) {
+            if (!file.mimetype.startsWith('image')) {
+                return response(res, 400, 'Profile picture must be an image');
+            }
             const uploadResult = await uploadFileToCloudinary(file);
 
             user.profilePicture = uploadResult?.secure_url;
@@ -129,8 +143,9 @@ const updateProfile = async (req, res) => {
         }
 
         if (username) user.username = username;
-        if (agreed) user.agreed = agreed;
-        if (about) user.about = about;
+        if (agreed !== undefined) user.agreed = agreed === true || agreed === 'true';
+        // `about` may legitimately be cleared to an empty string
+        if (about !== undefined) user.about = about;
         await user.save();
 
         return response(res, 200, 'user profile updated successfully', user)
@@ -163,7 +178,8 @@ const checkAuthenticated = async (req, res) => {
 
 const logout = (req, res) => {
     try {
-        res.cookie("auth_token", "", { expires: new Date(0) });
+        // must use the same options the cookie was set with, otherwise some browsers keep it
+        res.clearCookie("auth_token", cookieOptions);
         return response(res, 200, 'user logout successfully')
     } catch (error) {
         return response(res, 500, "Internal server error");
@@ -172,52 +188,50 @@ const logout = (req, res) => {
 
 
 const getAllUsers = async (req, res) => {
-  try {
-    const loggedInUser = req.user.userId;
+    try {
+        const loggedInUser = req.user.userId;
 
-    console.log("Fetching users...");
+        const [users, conversations] = await Promise.all([
+            User.find({ _id: { $ne: loggedInUser } })
+                .select("username profilePicture lastSeen isOnline about phoneNumber phoneSuffix")
+                .lean(),
+            // one query for all of my conversations instead of one query per user
+            // groups are not "the conversation with that contact"
+            Conversation.find({ participants: loggedInUser, isGroup: { $ne: true } })
+                .populate({
+                    path: "lastMessage",
+                    select: "content contentType createdAt sender receiver",
+                })
+                .lean(),
+        ]);
 
-    const users = await User.find({
-      _id: { $ne: loggedInUser },
-    })
-      .select(
-        "username profilePicture lastseen isOnline about phoneNumber phoneSuffix"
-      )
-      .lean();
+        // the stored unreadCount is a legacy shared counter; use this user's own count
+        const unread = await getUnreadCounts(loggedInUser, conversations.map((c) => c._id));
+        conversations.forEach((c) => { c.unreadCount = unread.get(String(c._id)) || 0; });
 
-    const usersWithConversation = await Promise.all(
-      users.map(async (user) => {
-        const conversation = await Conversation.findOne({
-          participants: {
-            $all: [loggedInUser, user._id],
-          },
-        })
-          .populate({
-            path: "lastMessage",
-            select: "content createdAt sender receiver",
-          })
-          .lean();
+        const conversationByUser = new Map();
+        for (const conversation of conversations) {
+            const other = conversation.participants.find(
+                (participantId) => String(participantId) !== String(loggedInUser)
+            );
+            if (other) conversationByUser.set(String(other), conversation);
+        }
 
-        return {
-          ...user,
-          conversation: conversation || 0,
-        };
-      })
-    );
+        const usersWithConversation = users.map((user) => ({
+            ...user,
+            conversation: conversationByUser.get(String(user._id)) || null,
+        }));
 
-    console.log("Users returned:", usersWithConversation);
-
-
-    return response(
-      res,
-      200,
-      "Users retrieved successfully",
-      usersWithConversation
-    );
-  } catch (error) {
-    console.error("Error in getAllUsers API:", error);
-    return response(res, 500, "Failed to retrieve users");
-  }
+        return response(
+            res,
+            200,
+            "Users retrieved successfully",
+            usersWithConversation
+        );
+    } catch (error) {
+        console.error("Error in getAllUsers API:", error);
+        return response(res, 500, "Failed to retrieve users");
+    }
 };
 
 
