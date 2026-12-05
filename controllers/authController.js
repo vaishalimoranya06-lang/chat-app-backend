@@ -9,10 +9,15 @@ const Conversation = require('../models/Conversation');
 const { getUnreadCounts } = require('../services/messageService');
 
 const ONE_YEAR_MS = 1000 * 60 * 60 * 24 * 365; // matches the JWT's 1y expiry
+// In production the web app (e.g. localhost or another *.vercel.app domain) and this API are on DIFFERENT sites,
+// so the login cookie must be `SameSite=None; Secure` or browsers silently drop it on every XHR/WebSocket
+// request ("authorization token missing" right after a successful login). Locally (plain http, same site)
+// `lax` keeps working. `None` requires `Secure`, which is only possible over https, hence the production switch.
+const isProduction = process.env.NODE_ENV === 'production';
 const cookieOptions = {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    sameSite: isProduction ? 'none' : 'lax',
+    secure: isProduction,
 };
 
 const normalizeEmail = (email) => String(email).trim().toLowerCase();
