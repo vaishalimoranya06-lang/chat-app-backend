@@ -5,6 +5,7 @@ const dotenv = require('dotenv');
 const mongoose = require('mongoose');
 dotenv.config();
 const connectDb = require('./config/dbConnect');
+const { corsOptions } = require('./config/corsConfig');
 const authRoute = require('./routes/authRoute');
 const chatRoute = require('./routes/chatRoute');
 const statusRoute = require('./routes/statusRoute');
@@ -19,16 +20,7 @@ dns.setServers(["8.8.8.8", "1.1.1.1"]);
 const PORT = process.env.PORT || 5000;
 const app = express();
 
-// The env var has always been spelled FORNTEND_URL; accept the correct spelling too.
-const FRONTEND_URL = process.env.FRONTEND_URL || process.env.FORNTEND_URL;
-process.env.FRONTEND_URL = FRONTEND_URL; // single source of truth for the socket service
-
-const corsOption = {
-    origin: FRONTEND_URL,
-    credentials: true
-};
-
-app.use(cors(corsOption));
+app.use(cors(corsOptions));
 
 
 //Middleware
