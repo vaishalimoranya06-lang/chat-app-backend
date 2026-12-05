@@ -5,6 +5,7 @@ const User = require("../models/User");
 const Message = require("../models/Message");
 const { handleVideoCallEvents, finalizeUserCalls } = require("./video-call-events");
 const svc = require("./messageService");
+const { corsOrigin } = require("../config/corsConfig");
 
 
 //Map to store online users -> userId , socketId
@@ -32,7 +33,7 @@ const parseCookies = (header = "") => {
 const initializeSocket = (server) => {
     const io = new Server(server, {
         cors: {
-            origin: process.env.FRONTEND_URL || process.env.FORNTEND_URL,
+            origin: corsOrigin,
             credentials: true,
             methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
         },
