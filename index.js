@@ -2,6 +2,7 @@ const express = require('express');
 const cookieParser = require('cookie-parser');
 const cors = require('cors');
 const dotenv = require('dotenv');
+const mongoose = require('mongoose');
 dotenv.config();
 const connectDb = require('./config/dbConnect');
 const authRoute = require('./routes/authRoute');
@@ -50,6 +51,15 @@ app.use((req, res, next) => {
 
 // database connection
 connectDb();
+
+// Serverless (Vercel): an instance can stay alive after its first connection attempt failed. Retry before
+// handling a request while the database is down, so it recovers by itself (connectDb is a no-op when connected).
+if (process.env.VERCEL) {
+    app.use(async (req, res, next) => {
+        if (mongoose.connection.readyState !== 1) await connectDb();
+        next();
+    });
+}
 
 //Routes
 app.use('/api/health', healthRoute) // public: no login needed
