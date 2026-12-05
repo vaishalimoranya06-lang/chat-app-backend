@@ -34,8 +34,8 @@ exports.createStatus = async(req,res) => {
             return response(res, 400, "Message content is requierd");
         }
 
-        const expiresAt = Date();
-        expiresAt.setHours(expiresAt.getHoure() + 24)
+        const expiresAt = new Date();
+        expiresAt.setHours(expiresAt.getHours() + 24)
 
         const status = new Status({
             user:userId,
@@ -65,7 +65,7 @@ exports.getStatuses = async(req,res) => {
             expiresAt: { $gt: new Date() },
          })
          .populate("user", "usename profilePicture")
-         .populate("viewes", "username profilePicture")
+        //  .populate("viewes", "username profilePicture")
          .sort({ createdAt: -1}) ;
 
          return response(res,200,"statuses retrived successfully", statuses)
@@ -106,7 +106,7 @@ exports.viewStatus = async(req, res) => {
             viewers: updateStatus.viewers
         }
         
-        res.io.to(statusOwnerSocketId).emit("status_viewed", viewData);
+        req.io.to(statusOwnerSocketId).emit("status_viewed", viewData);
     }else {
         console.log('status owner is not connected')
         
